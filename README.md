@@ -150,7 +150,7 @@ just setup
 You can also run validation and testing inside Docker manually:
 
 ```bash
-# Run unit tests and static builds in validation stage
+# Run lint, unit tests, and static builds in the same validation stage as CI
 docker build --target validate .
 
 # Run the standard PasteSync image locally

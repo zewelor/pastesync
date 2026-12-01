@@ -27,3 +27,6 @@ coverage/
 
 # Local binary
 pastesync
+
+# The validation stage needs the shared lint configuration.
+!.golangci.yml
