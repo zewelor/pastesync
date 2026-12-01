@@ -182,7 +182,9 @@ docker compose up --build
 
 ### GitHub Actions CI/CD
 
-Qualifying pushes to `main` and pushes of `v*` tags build and publish multi-architecture images to GitHub Packages (`ghcr.io/zewelor/pastesync`) for the following architectures:
+Pushes to `main` that change an image input and pushes of `v*` tags build
+and publish images to GitHub Packages
+(`ghcr.io/zewelor/pastesync`) for the following architectures:
 *   `linux/amd64`
 *   `linux/arm64`
 
