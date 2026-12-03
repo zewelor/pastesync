@@ -1,3 +1,6 @@
+# `latest` tracks the verified default branch. Each push to `main` is eligible
+# to publish. Version tags (`v*`) leave `latest` alone. Rebuild the current
+# revision manually via `workflow_dispatch` on `main`.
 name: docker
 
 on:
@@ -7,45 +10,33 @@ on:
     tags:
       - "v*"
   pull_request:
+  workflow_dispatch:
 
 permissions: {}
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  # A verification-only push must not replace a pending image publish.
-  queue: ${{ github.ref == 'refs/heads/main' && 'max' || 'single' }}
-  cancel-in-progress: false
+  # Cancel superseded PR runs; keep push, tag, and manual recovery runs isolated
+  # and distinct from the GHCR package write lock.
+  group: docker-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
+    if: >-
+      github.event_name == 'pull_request' ||
+      (github.event_name == 'push' && !github.event.deleted) ||
+      (github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
     timeout-minutes: 15
     permissions:
       contents: read
     runs-on: ubuntu-latest
-    outputs:
-      image: ${{ steps.paths.outputs.image }}
     env:
       PRE_COMMIT_HOME: ${{ github.workspace }}/.cache/pre-commit
     steps:
       - name: Checkout
         uses: actions/checkout@v7
         with:
-          fetch-depth: 0
           persist-credentials: false
-
-      - name: Check production image inputs
-        id: paths
-        if: github.event_name == 'push' && github.ref_type == 'branch' && !github.event.deleted
-        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
-        with:
-          filters: |
-            image:
-              - 'Dockerfile'
-              - '.dockerignore'
-              - 'Dockerfile.dockerignore'
-              - 'go.mod'
-              - 'main.go'
-              - 'web/**'
 
       - name: Set up Python
         id: python
@@ -95,9 +86,9 @@ jobs:
     needs: test
     runs-on: ubuntu-latest
     if: >-
-      github.event_name == 'push' && !github.event.deleted &&
-      (startsWith(github.ref, 'refs/tags/v') ||
-      (github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && needs.test.outputs.image == 'true'))
+      (!github.event.deleted && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+      (github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+       ((github.event_name == 'push' && !github.event.deleted) || github.event_name == 'workflow_dispatch'))
     permissions:
       contents: read
       packages: write
@@ -109,6 +100,8 @@ jobs:
 
       - name: Set up Buildx
         uses: docker/setup-buildx-action@v4
+        with:
+          driver-opts: image=moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
 
       - name: Log in to GHCR
         uses: docker/login-action@v4
@@ -129,13 +122,36 @@ jobs:
             type=ref,event=tag
             type=sha,format=long,prefix=
 
+      - name: Check default-branch HEAD under package lock
+        id: revision
+        if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          tip="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/${DEFAULT_BRANCH}" --jq '.object.sha // ""')"
+          if [[ -z "$tip" ]]; then
+            echo "::error::Could not determine the current tip of ${DEFAULT_BRANCH}."
+            exit 1
+          fi
+          if [[ "${GITHUB_SHA}" == "${tip}" ]]; then
+            echo 'current=true' >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Skipping superseded commit ${GITHUB_SHA} (current tip: ${tip})."
+          fi
+
       - name: Build and push image
+        if: github.ref_type == 'tag' || steps.revision.outputs.current == 'true'
         uses: docker/build-push-action@v7
         with:
           context: .
           platforms: linux/amd64,linux/arm64
-          push: true
+          outputs: type=image,push=true,oci-mediatypes=true,rewrite-timestamp=true
+          build-args: SOURCE_DATE_EPOCH=0
+          # Per-build inline provenance would change the OCI index digest.
+          provenance: false
           tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
+          labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
           cache-from: type=gha,scope=build
           cache-to: type=gha,mode=max,scope=build
