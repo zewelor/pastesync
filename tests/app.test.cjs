@@ -4,6 +4,7 @@ const { test } = require('node:test');
 const vm = require('node:vm');
 
 const source = readFileSync(new URL('../web/app.js', `file://${__filename}`), 'utf8');
+const version = (generation, revision) => ({ generation, revision });
 const snapshot = (generation, revision, content) => ({ generation, revision, content });
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
@@ -97,7 +98,7 @@ test('a late pre-restart PUT cannot acknowledge a draft lost by the server resta
   const oldPut = client.requests.shift();
 
   client.paste(snapshot('B', 0, ''));
-  await client.respond(oldPut, snapshot('A', 10, 'local draft'));
+  await client.respond(oldPut, version('A', 10));
   assert.equal(client.elements.editor.value, 'local draft');
   assert.notEqual(client.elements.status.textContent, 'Saved');
 
@@ -105,7 +106,7 @@ test('a late pre-restart PUT cannot acknowledge a draft lost by the server resta
   const retry = client.requests.shift();
   assert.ok(retry, 'draft must be saved in the new generation');
   assert.equal(JSON.parse(retry.options.body).content, 'local draft');
-  await client.respond(retry, snapshot('B', 1, 'local draft'));
+  await client.respond(retry, version('B', 1));
   client.paste(snapshot('B', 2, 'new remote edit'));
   assert.equal(client.elements.editor.value, 'new remote edit');
 });
@@ -125,7 +126,7 @@ for (const retryDuringPut of [false, true]) {
       await client.tick(0);
       assert.equal(client.requests.length, 0, 'retry must wait for the in-flight PUT');
     }
-    await client.respond(put, snapshot('B', 1, 'local save'));
+    await client.respond(put, version('B', 1));
 
     assert.equal(client.elements.editor.value, 'newer remote text');
     await client.tick();
@@ -144,13 +145,13 @@ test('a current-generation PUT acknowledgement still queues newer local edits', 
   client.paste(snapshot('B', 0, ''));
   client.edit('newer local edit');
   client.paste(snapshot('B', 2, 'remote edit'));
-  await client.respond(put, snapshot('B', 1, 'first edit'));
+  await client.respond(put, version('B', 1));
 
   assert.equal(client.elements.editor.value, 'newer local edit');
   await client.tick();
   const nextPut = client.requests.shift();
   assert.equal(JSON.parse(nextPut.options.body).content, 'newer local edit');
-  await client.respond(nextPut, snapshot('B', 3, 'newer local edit'));
+  await client.respond(nextPut, version('B', 3));
   client.paste(snapshot('B', 4, 'next remote edit'));
   assert.equal(client.elements.editor.value, 'next remote edit');
   await client.tick();
@@ -164,7 +165,7 @@ test('PUT can discover a new server while SSE is disconnected and fence an unsee
   client.emit(oldStream, 'error');
   client.edit('saved during disconnect');
   await client.tick();
-  await client.respond(client.requests.shift(), snapshot('C', 1, 'saved during disconnect'));
+  await client.respond(client.requests.shift(), version('C', 1));
   assert.equal(client.elements.status.textContent, 'Saved');
 
   client.paste(snapshot('B', 100, 'delayed intermediate server'), oldStream);
@@ -193,12 +194,12 @@ test('restart preserves newer edits made while a PUT was in flight', async () =>
   const firstPut = client.requests.shift();
   client.edit('newer draft');
   client.paste(snapshot('B', 0, ''));
-  await client.respond(firstPut, snapshot('A', 10, 'first draft'));
+  await client.respond(firstPut, version('A', 10));
   assert.equal(client.elements.editor.value, 'newer draft');
   await client.tick();
   const nextPut = client.requests.shift();
   assert.equal(JSON.parse(nextPut.options.body).content, 'newer draft');
-  await client.respond(nextPut, snapshot('B', 1, 'newer draft'));
+  await client.respond(nextPut, version('B', 1));
   assert.equal(client.elements.status.textContent, 'Saved');
 });
 
@@ -210,7 +211,7 @@ test('only the newest pending remote snapshot applies after the local save', asy
   client.paste(snapshot('A', 3, 'older remote'));
   client.paste(snapshot('A', 4, 'newest remote'));
   assert.equal(client.elements.editor.value, 'local');
-  await client.respond(client.requests.shift(), snapshot('A', 2, 'local'));
+  await client.respond(client.requests.shift(), version('A', 2));
   assert.equal(client.elements.editor.value, 'newest remote');
 });
 
@@ -232,7 +233,7 @@ for (const [name, content] of [
     assert.ok(request, 'canceling navigation must leave autosave scheduled');
     assert.equal(JSON.parse(request.options.body).content, content);
     assert.notEqual(request.options.keepalive, true);
-    await client.respond(request, snapshot('A', 1, content));
+    await client.respond(request, version('A', 1));
     assert.equal(client.window.dispatchEvent(new Event('beforeunload', { cancelable: true })), true);
     assert.equal(client.requests.length, 0);
   });
@@ -248,14 +249,14 @@ test('navigation during a PUT preserves newer edits without starting a second PU
 
   assert.equal(client.window.dispatchEvent(new Event('beforeunload', { cancelable: true })), false);
   assert.equal(client.requests.length, 0);
-  await client.respond(firstPut, snapshot('A', 1, 'first edit'));
+  await client.respond(firstPut, version('A', 1));
   assert.equal(client.elements.editor.value, 'newer edit');
   assert.equal(client.window.dispatchEvent(new Event('beforeunload', { cancelable: true })), false);
 
   await client.tick();
   const secondPut = client.requests.shift();
   assert.equal(JSON.parse(secondPut.options.body).content, 'newer edit');
-  await client.respond(secondPut, snapshot('A', 2, 'newer edit'));
+  await client.respond(secondPut, version('A', 2));
   assert.equal(client.window.dispatchEvent(new Event('beforeunload', { cancelable: true })), true);
 });
 
@@ -276,6 +277,6 @@ test('network and size errors retain navigation protection until a save succeeds
 
   client.edit('smaller');
   await client.tick();
-  await client.respond(client.requests.shift(), snapshot('A', 1, 'smaller'));
+  await client.respond(client.requests.shift(), version('A', 1));
   assert.equal(client.window.dispatchEvent(new Event('beforeunload', { cancelable: true })), true);
 });

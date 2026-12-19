@@ -27,7 +27,11 @@ const (
 )
 
 type pasteSnapshot struct {
-	Content    string `json:"content"`
+	Content string `json:"content"`
+	pasteVersion
+}
+
+type pasteVersion struct {
 	Generation string `json:"generation"`
 	Revision   uint64 `json:"revision"`
 }
@@ -51,9 +55,8 @@ func newPasteStore() *pasteStore {
 
 func (s *pasteStore) snapshotLocked() pasteSnapshot {
 	return pasteSnapshot{
-		Content:    s.content,
-		Generation: s.generation,
-		Revision:   s.revision,
+		Content:      s.content,
+		pasteVersion: pasteVersion{Generation: s.generation, Revision: s.revision},
 	}
 }
 
@@ -236,7 +239,7 @@ func (a *app) handlePutPaste(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
 		return
 	}
-	writeJSON(w, http.StatusOK, a.store.set(payload.Content))
+	writeJSON(w, http.StatusOK, a.store.set(payload.Content).pasteVersion)
 }
 
 func (a *app) handleEvents(w http.ResponseWriter, r *http.Request) {

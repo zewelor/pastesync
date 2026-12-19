@@ -158,7 +158,13 @@ func TestPutThenGetPaste(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp.Body.Close()
+	defer resp.Body.Close()
+	var ack pasteVersion
+	decoder := json.NewDecoder(resp.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&ack); err != nil {
+		t.Fatal(err)
+	}
 
 	resp, err = http.Get(server.URL + "/api/paste")
 	if err != nil {
@@ -169,6 +175,9 @@ func TestPutThenGetPaste(t *testing.T) {
 	var snapshot pasteSnapshot
 	if err := json.NewDecoder(resp.Body).Decode(&snapshot); err != nil {
 		t.Fatal(err)
+	}
+	if ack.Generation == "" || ack.Revision == 0 || ack != snapshot.pasteVersion {
+		t.Fatalf("PUT acknowledgement %+v does not match GET %+v", ack, snapshot)
 	}
 	if snapshot.Content != "abc" {
 		t.Fatalf("expected abc, got %q", snapshot.Content)
@@ -201,20 +210,12 @@ func TestSSEReceivesUpdate(t *testing.T) {
 	server := httptest.NewServer(app.routes())
 	defer server.Close()
 
-	resp, err := http.Get(server.URL + "/api/events")
+	client := &http.Client{Timeout: 2 * time.Second}
+	resp, err := client.Get(server.URL + "/api/events")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
-
-	lines := make(chan string, 8)
-	go func() {
-		scanner := bufio.NewScanner(resp.Body)
-		for scanner.Scan() {
-			lines <- scanner.Text()
-		}
-		close(lines)
-	}()
 
 	req, err := http.NewRequest(http.MethodPut, server.URL+"/api/paste", strings.NewReader(`{"content":"live"}`))
 	if err != nil {
@@ -227,20 +228,16 @@ func TestSSEReceivesUpdate(t *testing.T) {
 	}
 	putResp.Body.Close()
 
-	timeout := time.After(2 * time.Second)
-	for {
-		select {
-		case line, ok := <-lines:
-			if !ok {
-				t.Fatal("event stream closed before update")
+	scanner := bufio.NewScanner(resp.Body)
+	for scanner.Scan() {
+		if strings.Contains(scanner.Text(), `"content":"live"`) {
+			if !scanner.Scan() || scanner.Text() != "" {
+				t.Fatal("missing blank line after SSE update")
 			}
-			if strings.Contains(line, `"content":"live"`) {
-				return
-			}
-		case <-timeout:
-			t.Fatal("timed out waiting for sse update")
+			return
 		}
 	}
+	t.Fatalf("SSE stream ended before update: %v", scanner.Err())
 }
 
 func TestStaticIconAssets(t *testing.T) {
