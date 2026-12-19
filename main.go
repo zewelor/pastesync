@@ -280,11 +280,14 @@ func (a *app) handleEvents(w http.ResponseWriter, r *http.Request) {
 }
 
 func writeSSE(w http.ResponseWriter, event string, payload any) error {
-	data, err := json.Marshal(payload)
-	if err != nil {
+	if _, err := io.WriteString(w, "event: "+event+"\ndata: "); err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, data)
+	if err := json.NewEncoder(w).Encode(payload); err != nil {
+		return err
+	}
+	// Encode adds the first newline. A blank line ends the SSE event.
+	_, err := io.WriteString(w, "\n")
 	return err
 }
 
