@@ -182,13 +182,12 @@ docker compose up --build
 
 ### GitHub Actions CI/CD
 
-Pushes to `main` that change an image input and pushes of `v*` tags build
-and publish images to GitHub Packages
-(`ghcr.io/zewelor/pastesync`) for the following architectures:
-*   `linux/amd64`
-*   `linux/arm64`
+Pull requests run checks only. The [Docker workflow](.github/workflows/docker.yml) publishes `ghcr.io/zewelor/pastesync` for `linux/amd64` and `linux/arm64` after checks pass.
 
-Images are tagged with `latest`, branch names, tags (`v*`), and full git commit SHAs.
+*   Every push to `main` triggers the workflow, even for documentation-only changes. You can also run it manually on `main`. In both cases, the workflow checks the tip of `main` under the publication lock before building. Only a matching commit gets published as `latest`, `main`, and the full commit SHA.
+*   Pushing a `v*` tag publishes the version tag and the full commit SHA without moving `latest` or `main`.
+
+The [Dockerfile](Dockerfile) omits Git metadata from the binary. The workflow normalizes timestamps and disables inline provenance so rebuilds with unchanged image inputs and build tooling should keep the same multi-platform digest, avoiding unnecessary GitOps updates.
 
 Builds run on one AMD64 runner and cross-compile the static Go binary for both architectures. All build-stage commands run on `$BUILDPLATFORM`, so QEMU and separate ARM build runners are unnecessary. This checks compilation for both targets; it does not run the ARM binary.
 
