@@ -13,6 +13,12 @@
   },
   "packageRules": [
     {
+      "matchManagers": ["dockerfile", "docker-compose", "gomod", "pre-commit"],
+      "matchUpdateTypes": ["minor", "patch", "digest"],
+      "automerge": true,
+      "automergeType": "branch"
+    },
+    {
       "matchManagers": [
         "github-actions"
       ],

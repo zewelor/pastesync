@@ -7,6 +7,7 @@ on:
   push:
     branches:
       - main
+      - "renovate/**" # lets Renovate branch automerge wait for tests
     tags:
       - "v*"
   pull_request:
